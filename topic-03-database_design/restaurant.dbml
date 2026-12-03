@@ -1,0 +1,117 @@
+// Restaurant Management System
+// Contribution: Andrii Voitovych — whole diagram (solo project)
+// MVP tables are prefixed "mvp.", Final version tables are prefixed "final."
+
+// ===== MVP =====
+ 
+Table mvp.Locations {
+  LocationID    int [pk]
+  Name          varchar
+  Address       varchar
+  Contacts      varchar
+  NumberOfSeats int
+  Status        varchar
+}
+ 
+Table mvp.Staff {
+  StaffID    int [pk]
+  Name       varchar
+  Position   varchar
+  LocationID int [ref: > mvp.Locations.LocationID]
+}
+ 
+Table mvp.MenuItems {
+  MenuItemID int [pk]
+  Name       varchar
+  Category   varchar
+  Price      decimal
+  PrepTimeMinutes int
+}
+ 
+Table mvp.Orders {
+  OrderID    int [pk]
+  LocationID int [ref: > mvp.Locations.LocationID]
+  StaffID    int [ref: > mvp.Staff.StaffID]
+  CustomerID int [ref: > final.Customers.CustomerID]
+  Type       varchar
+  Status     varchar
+  OrderTime  timestamp
+}
+ 
+Table mvp.OrderItems {
+  OrderItemID int [pk]
+  OrderID     int [ref: > mvp.Orders.OrderID]
+  MenuItemID  int [ref: > mvp.MenuItems.MenuItemID]
+  Quantity    int
+  Price       decimal
+}
+ 
+Table mvp.BasicInventory {
+  BasicInventoryID int [pk]
+  LocationID       int [ref: > mvp.Locations.LocationID]
+  Name             varchar
+  Quantity         decimal
+  Unit             varchar
+  IngredientID int [ref: > final.Ingredients.IngredientID]
+}
+ 
+// ===== FINAL =====
+ 
+Table final.Customers {
+  CustomerID int [pk]
+  Name       varchar
+  Phone      varchar
+  Email      varchar
+}
+ 
+Table final.Suppliers {
+  SupplierID int [pk]
+  Name       varchar
+  Phone      varchar
+  Email      varchar
+}
+ 
+Table final.Ingredients {
+  IngredientID int [pk]
+  Name         varchar
+  Unit         varchar
+  SupplierID   int [ref: > final.Suppliers.SupplierID]
+}
+ 
+Table final.MenuItemIngredients {
+  MenuItemID   int [ref: > mvp.MenuItems.MenuItemID]
+  IngredientID int [ref: > final.Ingredients.IngredientID]
+  Amount       decimal
+ 
+  indexes {
+    (MenuItemID, IngredientID) [pk]
+  }
+}
+ 
+Table final.Reservations {
+  ReservationID   int [pk]
+  LocationID      int [ref: > mvp.Locations.LocationID]
+  CustomerID      int [ref: > final.Customers.CustomerID]
+  TableNumber     int
+  ReservationTime timestamp
+  PartySize       int
+  Status          varchar
+}
+ 
+Table final.CustomerFeedback {
+  FeedbackID int [pk]
+  OrderID    int [ref: > mvp.Orders.OrderID]
+  CustomerID int [ref: > final.Customers.CustomerID]
+  Rating     int
+  Comment    text
+}
+ 
+Table final.ShiftSchedules {
+  ShiftID    int [pk]
+  StaffID    int [ref: > mvp.Staff.StaffID]
+  LocationID int [ref: > mvp.Locations.LocationID]
+  ShiftDate  date
+  StartTime  time
+  EndTime    time
+}
+ 
