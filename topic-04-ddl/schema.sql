@@ -3,8 +3,10 @@
 -- Variant 3. Author: Andrii Voitovych (solo project)
 --
 -- Schemas:
---   mvp   — MVP tables
---   final — Final version tables
+--   mvp   — MVP tables. Part A creates them WITHOUT any reference to final.*,
+--           so the MVP can be deployed and used on its own.
+--   final — Final version. Part B creates the new tables and extends the MVP
+--           tables with ALTER TABLE (customer_id, ingredient_id, 'delivery').
 -- Run:  psql -U postgres -d restaurant -f schema.sql
 -- The script is re-runnable: it drops and recreates both schemas.
 -- =====================================================================
@@ -15,7 +17,7 @@ CREATE SCHEMA mvp;
 CREATE SCHEMA final;
 
 -- =====================================================================
--- 1. REFERENCE TABLES (no foreign keys)
+-- PART A. MVP (independent of the final schema)
 -- =====================================================================
 
 -- MVP: restaurant locations of the chain
@@ -35,9 +37,61 @@ CREATE TABLE mvp.menu_items (
     name              VARCHAR(100) NOT NULL UNIQUE,
     category          VARCHAR(30)  NOT NULL
                       CHECK (category IN ('appetizer', 'main', 'dessert', 'drink')),
-    price             NUMERIC(8,2) NOT NULL CHECK (price > 0),
+    price             NUMERIC(8,2) NOT NULL CHECK (price > 0),  -- current price
     prep_time_minutes INT CHECK (prep_time_minutes > 0)
 );
+
+-- MVP: staff, each person works at one location
+CREATE TABLE mvp.staff (
+    staff_id    SERIAL PRIMARY KEY,
+    name        VARCHAR(100) NOT NULL,
+    position    VARCHAR(30)  NOT NULL
+                CHECK (position IN ('chef', 'server', 'manager')),
+    location_id INT NOT NULL REFERENCES mvp.locations(location_id),
+    -- target for composite FKs: "this staff member works at this location"
+    UNIQUE (staff_id, location_id)
+);
+
+-- MVP: stock per location (ingredient_id is added in Part B)
+CREATE TABLE mvp.basic_inventory (
+    basic_inventory_id SERIAL PRIMARY KEY,
+    location_id        INT NOT NULL REFERENCES mvp.locations(location_id),
+    name               VARCHAR(100) NOT NULL,
+    quantity           NUMERIC(10,2) NOT NULL CHECK (quantity >= 0),
+    unit               VARCHAR(10) NOT NULL CHECK (unit IN ('kg', 'l', 'pcs')),
+    UNIQUE (location_id, name)
+);
+
+-- MVP: orders (customer_id and 'delivery' type are added in Part B)
+CREATE TABLE mvp.orders (
+    order_id    SERIAL PRIMARY KEY,
+    location_id INT NOT NULL REFERENCES mvp.locations(location_id),
+    staff_id    INT,  -- NULL = not assigned yet
+    type        VARCHAR(20) NOT NULL,
+    status      VARCHAR(20) NOT NULL DEFAULT 'new'
+                CHECK (status IN ('new', 'cooking', 'served', 'paid', 'cancelled')),
+    order_time  TIMESTAMP NOT NULL DEFAULT now(),
+    CONSTRAINT orders_type_check CHECK (type IN ('dine_in', 'takeaway')),
+    -- staff must work at the same location as the order;
+    -- MATCH SIMPLE (default) skips the check when staff_id IS NULL
+    CONSTRAINT orders_staff_location_fk FOREIGN KEY (staff_id, location_id)
+        REFERENCES mvp.staff (staff_id, location_id)
+);
+
+-- MVP: order lines — junction table orders M:N menu_items
+CREATE TABLE mvp.order_items (
+    order_item_id SERIAL PRIMARY KEY,
+    order_id      INT NOT NULL REFERENCES mvp.orders(order_id) ON DELETE CASCADE,
+    menu_item_id  INT NOT NULL REFERENCES mvp.menu_items(menu_item_id),
+    quantity      INT NOT NULL DEFAULT 1 CHECK (quantity > 0),
+    -- price at the moment of order: a copy on purpose, the menu price can change later
+    price         NUMERIC(8,2) NOT NULL CHECK (price > 0),
+    UNIQUE (order_id, menu_item_id)  -- one line per dish, several portions = quantity
+);
+
+-- =====================================================================
+-- PART B. FINAL VERSION
+-- =====================================================================
 
 -- FINAL: customers (needed for reservations, feedback, delivery)
 CREATE TABLE final.customers (
@@ -57,36 +111,12 @@ CREATE TABLE final.suppliers (
     address     VARCHAR(255)
 );
 
--- =====================================================================
--- 2. CORE ENTITIES
--- =====================================================================
-
--- MVP: staff, each person works at one location
-CREATE TABLE mvp.staff (
-    staff_id    SERIAL PRIMARY KEY,
-    name        VARCHAR(100) NOT NULL,
-    position    VARCHAR(30)  NOT NULL
-                CHECK (position IN ('chef', 'server', 'manager')),
-    location_id INT NOT NULL REFERENCES mvp.locations(location_id)
-);
-
 -- FINAL: ingredients dictionary
 CREATE TABLE final.ingredients (
     ingredient_id SERIAL PRIMARY KEY,
     name          VARCHAR(100) NOT NULL UNIQUE,
     unit          VARCHAR(10)  NOT NULL CHECK (unit IN ('kg', 'l', 'pcs')),
     supplier_id   INT REFERENCES final.suppliers(supplier_id) ON DELETE SET NULL
-);
-
--- MVP: stock per location (ingredient_id is a Final-version column)
-CREATE TABLE mvp.basic_inventory (
-    basic_inventory_id SERIAL PRIMARY KEY,
-    location_id        INT NOT NULL REFERENCES mvp.locations(location_id),
-    ingredient_id      INT REFERENCES final.ingredients(ingredient_id),  -- FINAL
-    name               VARCHAR(100) NOT NULL,
-    quantity           NUMERIC(10,2) NOT NULL CHECK (quantity >= 0),
-    unit               VARCHAR(10) NOT NULL CHECK (unit IN ('kg', 'l', 'pcs')),
-    UNIQUE (location_id, name)
 );
 
 -- FINAL: recipes — junction table menu_items M:N ingredients
@@ -97,31 +127,15 @@ CREATE TABLE final.menu_item_ingredients (
     PRIMARY KEY (menu_item_id, ingredient_id)
 );
 
--- =====================================================================
--- 3. TRANSACTIONAL TABLES
--- =====================================================================
+-- FINAL: extend MVP tables (MVP -> Final migration)
+ALTER TABLE mvp.orders
+    ADD COLUMN customer_id INT REFERENCES final.customers(customer_id);  -- NULL = anonymous guest
+ALTER TABLE mvp.orders DROP CONSTRAINT orders_type_check;
+ALTER TABLE mvp.orders ADD CONSTRAINT orders_type_check
+    CHECK (type IN ('dine_in', 'takeaway', 'delivery'));
 
--- MVP: orders (customer_id and 'delivery' type are Final-version features)
-CREATE TABLE mvp.orders (
-    order_id    SERIAL PRIMARY KEY,
-    location_id INT NOT NULL REFERENCES mvp.locations(location_id),
-    staff_id    INT REFERENCES mvp.staff(staff_id),
-    customer_id INT REFERENCES final.customers(customer_id),  -- FINAL, NULL = anonymous guest
-    type        VARCHAR(20) NOT NULL
-                CHECK (type IN ('dine_in', 'takeaway', 'delivery')),
-    status      VARCHAR(20) NOT NULL DEFAULT 'new'
-                CHECK (status IN ('new', 'cooking', 'served', 'paid', 'cancelled')),
-    order_time  TIMESTAMP NOT NULL DEFAULT now()
-);
-
--- MVP: order lines — junction table orders M:N menu_items
-CREATE TABLE mvp.order_items (
-    order_item_id SERIAL PRIMARY KEY,
-    order_id      INT NOT NULL REFERENCES mvp.orders(order_id) ON DELETE CASCADE,
-    menu_item_id  INT NOT NULL REFERENCES mvp.menu_items(menu_item_id),
-    quantity      INT NOT NULL DEFAULT 1 CHECK (quantity > 0),
-    price         NUMERIC(8,2) NOT NULL CHECK (price > 0)  -- price at the moment of order
-);
+ALTER TABLE mvp.basic_inventory
+    ADD COLUMN ingredient_id INT REFERENCES final.ingredients(ingredient_id);  -- link to dictionary
 
 -- FINAL: table reservations
 CREATE TABLE final.reservations (
@@ -132,9 +146,13 @@ CREATE TABLE final.reservations (
     reservation_time TIMESTAMP NOT NULL,
     party_size       INT NOT NULL CHECK (party_size BETWEEN 1 AND 20),
     status           VARCHAR(20) NOT NULL DEFAULT 'booked'
-                     CHECK (status IN ('booked', 'seated', 'cancelled', 'no_show')),
-    UNIQUE (location_id, table_number, reservation_time)  -- no double booking
+                     CHECK (status IN ('booked', 'seated', 'cancelled', 'no_show'))
 );
+-- no double booking, but only among ACTIVE reservations:
+-- a cancelled / no_show row keeps its history and does not block the slot
+CREATE UNIQUE INDEX idx_reservations_active_slot
+    ON final.reservations (location_id, table_number, reservation_time)
+    WHERE status IN ('booked', 'seated');
 
 -- FINAL: one feedback per order
 CREATE TABLE final.customer_feedback (
@@ -149,26 +167,29 @@ CREATE TABLE final.customer_feedback (
 -- FINAL: staff shifts, one shift per person per day
 CREATE TABLE final.shift_schedules (
     shift_id    SERIAL PRIMARY KEY,
-    staff_id    INT NOT NULL REFERENCES mvp.staff(staff_id) ON DELETE CASCADE,
+    staff_id    INT NOT NULL,
     location_id INT NOT NULL REFERENCES mvp.locations(location_id),
     shift_date  DATE NOT NULL,
     start_time  TIME NOT NULL,
     end_time    TIME NOT NULL,
     CHECK (end_time > start_time),
-    UNIQUE (staff_id, shift_date)
+    UNIQUE (staff_id, shift_date),
+    -- shift must be at the location where the person works
+    FOREIGN KEY (staff_id, location_id)
+        REFERENCES mvp.staff (staff_id, location_id) ON DELETE CASCADE
 );
 
 -- =====================================================================
--- 4. INDEXES
+-- INDEXES
 -- PostgreSQL indexes PRIMARY KEY and UNIQUE automatically,
 -- but NOT foreign keys — so FK columns used in JOINs get indexes here.
+-- (order_items.order_id is covered by UNIQUE (order_id, menu_item_id))
 -- =====================================================================
 CREATE INDEX idx_staff_location            ON mvp.staff (location_id);
 CREATE INDEX idx_orders_location           ON mvp.orders (location_id);
 CREATE INDEX idx_orders_staff              ON mvp.orders (staff_id);
 CREATE INDEX idx_orders_customer           ON mvp.orders (customer_id);
-CREATE INDEX idx_orders_time               ON mvp.orders (order_time);
-CREATE INDEX idx_order_items_order         ON mvp.order_items (order_id);
+CREATE INDEX idx_orders_time               ON mvp.orders (order_time);        -- daily revenue reports
 CREATE INDEX idx_order_items_menu_item     ON mvp.order_items (menu_item_id);
 CREATE INDEX idx_inventory_ingredient      ON mvp.basic_inventory (ingredient_id);
 CREATE INDEX idx_ingredients_supplier      ON final.ingredients (supplier_id);

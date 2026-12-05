@@ -1,8 +1,10 @@
 -- =====================================================================
 -- Restaurant Management System — DML (PostgreSQL 14+)
 -- Variant 3. Author: Andrii Voitovych (solo project)
--- Run AFTER topic-04-ddl/schema.sql:
+-- Run AFTER schema.sql:
 --   psql -U postgres -d restaurant -f dml.sql
+-- Re-run: run schema.sql again first. It drops and recreates both schemas,
+-- so dml.sql always starts from empty tables and the fixed ids below are valid.
 -- =====================================================================
 
 BEGIN;
@@ -145,7 +147,7 @@ INSERT INTO mvp.order_items (order_id, menu_item_id, quantity, price) VALUES
   (7, 2, 1, 150.00),
   (8, 6, 2, 110.00), (8, 1, 2, 180.00),
   (9, 4, 1, 240.00),
-  (10, 8, 3, 120.00),
+  (10, 8, 3, 120.00), (10, 10, 1, 50.00),
   (11, 9, 2, 130.00),
   (12, 3, 1, 170.00), (12, 10, 1, 50.00);
 
@@ -195,8 +197,8 @@ COMMIT;
 -- 4. UPDATE SCENARIOS
 -- =====================================================================
 
--- Order lifecycle: kitchen started the new order
-UPDATE mvp.orders SET status = 'cooking' WHERE order_id = 10;
+-- Order lifecycle: delivery order 9 left the kitchen
+UPDATE mvp.orders SET status = 'served' WHERE order_id = 9 AND status = 'cooking';
 
 -- Price change in the menu: old orders keep their price in order_items
 UPDATE mvp.menu_items SET price = price * 1.10 WHERE name = 'Borscht';
@@ -212,6 +214,13 @@ UPDATE mvp.locations SET status = 'open' WHERE name = 'Kharkiv Center';
 UPDATE final.reservations SET status = 'seated'
 WHERE location_id = 1 AND table_number = 5 AND reservation_time = '2026-12-05 19:00';
 
+-- Customer cancelled a reservation: the row stays for history,
+-- and the same table/time can be booked again (partial unique index)
+UPDATE final.reservations SET status = 'cancelled'
+WHERE location_id = 3 AND table_number = 1 AND reservation_time = '2026-12-06 20:00';
+INSERT INTO final.reservations (location_id, customer_id, table_number, reservation_time, party_size, status)
+VALUES (3, 2, 1, '2026-12-06 20:00', 3, 'booked');
+
 -- Shift extended by 2 hours
 UPDATE final.shift_schedules SET end_time = '20:00'
 WHERE staff_id = 1 AND shift_date = '2026-12-01';
@@ -224,10 +233,12 @@ UPDATE final.customers SET email = 'c2@example.com' WHERE phone = '+380500000002
 -- =====================================================================
 
 -- Guest removed one item from an order that is not cooked yet
+-- (order 10 is still 'new' and keeps its other line, Uzvar)
 DELETE FROM mvp.order_items
-WHERE order_id = 10 AND menu_item_id = 8;
+WHERE order_id = 10 AND menu_item_id = 8
+  AND order_id IN (SELECT order_id FROM mvp.orders WHERE status = 'new');
 
--- Remove a cancelled reservation
+-- Remove cancelled reservations (archive cleanup)
 DELETE FROM final.reservations WHERE status = 'cancelled';
 
 -- Remove an empty stock line
@@ -275,6 +286,25 @@ DO $$ BEGIN
   INSERT INTO final.customers (name) VALUES ('No Contacts');
   RAISE EXCEPTION 'NOT REJECTED';
 EXCEPTION WHEN check_violation THEN RAISE NOTICE 'OK rejected: customer without phone and email';
+END $$;
+
+DO $$ BEGIN
+  INSERT INTO mvp.orders (location_id, staff_id, type) VALUES (2, 3, 'dine_in');  -- staff 3 works at location 1
+  RAISE EXCEPTION 'NOT REJECTED';
+EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'OK rejected: staff from another location';
+END $$;
+
+DO $$ BEGIN
+  INSERT INTO final.shift_schedules (staff_id, location_id, shift_date, start_time, end_time)
+  VALUES (3, 2, '2026-12-03', '09:00', '18:00');  -- staff 3 works at location 1
+  RAISE EXCEPTION 'NOT REJECTED';
+EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'OK rejected: shift at another location';
+END $$;
+
+DO $$ BEGIN
+  INSERT INTO mvp.order_items (order_id, menu_item_id, quantity, price) VALUES (1, 1, 1, 180.00);
+  RAISE EXCEPTION 'NOT REJECTED';
+EXCEPTION WHEN unique_violation THEN RAISE NOTICE 'OK rejected: duplicate dish line, use quantity';
 END $$;
 
 DO $$ BEGIN
