@@ -1,0 +1,138 @@
+// Restaurant Management System (Variant 3)
+// Contribution: Andrii Voitovych — whole diagram (solo project)
+// MVP tables are prefixed "mvp.", Final version tables are prefixed "final."
+// MVP tables do not depend on Final tables. Columns marked "FINAL" are added
+// to MVP tables by ALTER TABLE in the Final version (see topic-04-ddl/schema.sql).
+
+// ===== MVP =====
+
+Table mvp.Locations {
+  LocationID    int [pk]
+  Name          varchar [unique]
+  Address       varchar
+  Contacts      varchar
+  NumberOfSeats int
+  Status        varchar [note: 'open | closed | renovation']
+}
+
+Table mvp.Staff {
+  StaffID    int [pk]
+  Name       varchar
+  Position   varchar [note: 'chef | server | manager']
+  LocationID int [ref: > mvp.Locations.LocationID]
+
+  indexes {
+    (StaffID, LocationID) [unique, note: 'target of composite FKs from Orders and ShiftSchedules']
+  }
+}
+
+Table mvp.MenuItems {
+  MenuItemID      int [pk]
+  Name            varchar [unique]
+  Category        varchar [note: 'appetizer | main | dessert | drink']
+  Price           decimal [note: 'current menu price']
+  PrepTimeMinutes int
+}
+
+Table mvp.Orders {
+  OrderID    int [pk]
+  LocationID int [ref: > mvp.Locations.LocationID]
+  StaffID    int [note: 'nullable; (StaffID, LocationID) -> Staff: staff must work at this location']
+  CustomerID int [ref: > final.Customers.CustomerID, note: 'FINAL column, NULL = anonymous guest']
+  Type       varchar [note: 'MVP: dine_in | takeaway; FINAL adds delivery']
+  DeliveryAddress varchar [note: 'FINAL column, required only when Type = delivery']
+  Status     varchar [note: 'new | cooking | served | paid | cancelled']
+  OrderTime  timestamp
+}
+// composite FK (StaffID, LocationID) -> Staff (StaffID, LocationID)
+Ref: mvp.Orders.(StaffID, LocationID) > mvp.Staff.(StaffID, LocationID)
+
+Table mvp.OrderItems {
+  OrderItemID int [pk]
+  OrderID     int [ref: > mvp.Orders.OrderID]
+  MenuItemID  int [ref: > mvp.MenuItems.MenuItemID]
+  Quantity    int
+  Price       decimal [note: 'price at the moment of order (menu price can change later)']
+
+  indexes {
+    (OrderID, MenuItemID) [unique]
+  }
+}
+
+Table mvp.BasicInventory {
+  BasicInventoryID int [pk]
+  LocationID       int [ref: > mvp.Locations.LocationID]
+  IngredientID     int [ref: > final.Ingredients.IngredientID, note: 'FINAL column']
+  Name             varchar
+  Quantity         decimal
+  Unit             varchar [note: 'kg | l | pcs']
+}
+
+// ===== FINAL =====
+
+Table final.Customers {
+  CustomerID int [pk]
+  Name       varchar
+  Phone      varchar [unique]
+  Email      varchar [unique]
+  Note: 'at least one of Phone / Email is required'
+}
+
+Table final.Suppliers {
+  SupplierID int [pk]
+  Name       varchar [unique]
+  Phone      varchar
+  Email      varchar
+  Address    varchar
+}
+
+Table final.Ingredients {
+  IngredientID int [pk]
+  Name         varchar [unique]
+  Unit         varchar [note: 'kg | l | pcs']
+  SupplierID   int [ref: > final.Suppliers.SupplierID]
+}
+
+Table final.MenuItemIngredients {
+  MenuItemID   int [ref: > mvp.MenuItems.MenuItemID]
+  IngredientID int [ref: > final.Ingredients.IngredientID]
+  Amount       decimal [note: 'per 1 portion']
+
+  indexes {
+    (MenuItemID, IngredientID) [pk]
+  }
+}
+
+Table final.Reservations {
+  ReservationID   int [pk]
+  LocationID      int [ref: > mvp.Locations.LocationID]
+  CustomerID      int [ref: > final.Customers.CustomerID]
+  TableNumber     int
+  ReservationTime timestamp
+  PartySize       int
+  Status          varchar [note: 'booked | seated | cancelled | no_show']
+  Note: 'unique (LocationID, TableNumber, ReservationTime) only for booked/seated (partial unique index)'
+}
+
+Table final.CustomerFeedback {
+  FeedbackID int [pk]
+  OrderID    int [unique, ref: - mvp.Orders.OrderID]
+  CustomerID int [ref: > final.Customers.CustomerID]
+  Rating     int [note: '1..5']
+  Comment    text
+}
+
+Table final.ShiftSchedules {
+  ShiftID    int [pk]
+  StaffID    int [note: 'part of composite FK to Staff']
+  LocationID int [note: 'part of composite FK to Staff (location is checked through Staff)']
+  ShiftDate  date
+  StartTime  time
+  EndTime    time
+
+  indexes {
+    (StaffID, ShiftDate) [unique]
+  }
+}
+// composite FK: the shift is at the location where the person works
+Ref: final.ShiftSchedules.(StaffID, LocationID) > mvp.Staff.(StaffID, LocationID)
