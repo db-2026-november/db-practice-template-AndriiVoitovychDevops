@@ -9,6 +9,7 @@
 --           tables with ALTER TABLE (customer_id, ingredient_id, 'delivery').
 -- Run:  psql -U postgres -d restaurant -f schema.sql
 -- The script is re-runnable: it drops and recreates both schemas.
+-- WARNING: all data in mvp/final is lost on every run (dev/test use only).
 -- =====================================================================
 
 DROP SCHEMA IF EXISTS final CASCADE;
@@ -140,6 +141,9 @@ ALTER TABLE mvp.orders ADD CONSTRAINT orders_delivery_address_check
 
 ALTER TABLE mvp.basic_inventory
     ADD COLUMN ingredient_id INT REFERENCES final.ingredients(ingredient_id);  -- link to dictionary
+-- name stays for MVP rows without a dictionary link; one stock line per ingredient per location
+ALTER TABLE mvp.basic_inventory
+    ADD CONSTRAINT basic_inventory_location_ingredient_key UNIQUE (location_id, ingredient_id);
 
 -- FINAL: table reservations
 CREATE TABLE final.reservations (
