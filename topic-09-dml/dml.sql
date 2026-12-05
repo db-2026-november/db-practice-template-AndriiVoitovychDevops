@@ -122,19 +122,19 @@ INSERT INTO final.menu_item_ingredients (menu_item_id, ingredient_id, amount) VA
 -- 3. TRANSACTIONAL DATA
 -- =====================================================================
 
-INSERT INTO mvp.orders (location_id, staff_id, customer_id, type, status, order_time) VALUES
-  (1, 3,    1,    'dine_in',  'paid',      '2026-11-20 12:15'),
-  (1, 4,    NULL, 'takeaway', 'paid',      '2026-11-20 13:05'),
-  (1, 3,    4,    'dine_in',  'paid',      '2026-11-21 19:30'),
-  (2, 7,    2,    'dine_in',  'paid',      '2026-11-21 20:10'),
-  (2, NULL, 5,    'delivery', 'paid',      '2026-11-22 18:45'),
-  (3, 10,   3,    'dine_in',  'served',    '2026-11-22 14:00'),
-  (3, 10,   NULL, 'takeaway', 'cancelled', '2026-11-23 09:20'),
-  (5, 12,   6,    'dine_in',  'paid',      '2026-11-23 21:00'),
-  (5, NULL, 7,    'delivery', 'cooking',   '2026-11-24 12:40'),
-  (1, 4,    8,    'dine_in',  'new',       '2026-11-24 13:10'),
-  (2, 7,    NULL, 'takeaway', 'paid',      '2026-11-24 16:55'),
-  (3, 10,   9,    'dine_in',  'paid',      '2026-11-25 19:15');
+INSERT INTO mvp.orders (location_id, staff_id, customer_id, type, status, order_time, delivery_address) VALUES
+  (1, 3,    1,    'dine_in',  'paid',      '2026-11-20 12:15', NULL),
+  (1, 4,    NULL, 'takeaway', 'paid',      '2026-11-20 13:05', NULL),
+  (1, 3,    4,    'dine_in',  'paid',      '2026-11-21 19:30', NULL),
+  (2, 7,    2,    'dine_in',  'paid',      '2026-11-21 20:10', NULL),
+  (2, NULL, 5,    'delivery', 'paid',      '2026-11-22 18:45', 'Shevchenka Ave 3, Kyiv'),
+  (3, 10,   3,    'dine_in',  'served',    '2026-11-22 14:00', NULL),
+  (3, 10,   NULL, 'takeaway', 'cancelled', '2026-11-23 09:20', NULL),
+  (5, 12,   6,    'dine_in',  'paid',      '2026-11-23 21:00', NULL),
+  (5, NULL, 7,    'delivery', 'cooking',   '2026-11-24 12:40', 'Frantsuzkyi Blvd 15, Odesa'),
+  (1, 4,    8,    'dine_in',  'new',       '2026-11-24 13:10', NULL),
+  (2, 7,    NULL, 'takeaway', 'paid',      '2026-11-24 16:55', NULL),
+  (3, 10,   9,    'dine_in',  'paid',      '2026-11-25 19:15', NULL);
 
 -- price is copied from the menu at the moment of order
 INSERT INTO mvp.order_items (order_id, menu_item_id, quantity, price) VALUES
@@ -202,6 +202,10 @@ UPDATE mvp.orders SET status = 'served' WHERE order_id = 9 AND status = 'cooking
 
 -- Price change in the menu: old orders keep their price in order_items
 UPDATE mvp.menu_items SET price = price * 1.10 WHERE name = 'Borscht';
+-- check: menu price is now 198.00, order lines still show 180.00
+SELECT m.name, m.price AS menu_price, oi.order_id, oi.price AS order_price
+FROM mvp.order_items oi JOIN mvp.menu_items m USING (menu_item_id)
+WHERE m.name = 'Borscht';
 
 -- Kitchen used ingredients: decrease stock
 UPDATE mvp.basic_inventory SET quantity = quantity - 2.5
@@ -246,7 +250,13 @@ INSERT INTO mvp.basic_inventory (location_id, name, quantity, unit) VALUES (4, '
 DELETE FROM mvp.basic_inventory WHERE quantity = 0;
 
 -- Delete a cancelled order: its order_items and feedback are removed by ON DELETE CASCADE
+SELECT 'before' AS step,
+       (SELECT COUNT(*) FROM mvp.order_items      WHERE order_id = 7) AS order_items_of_7,
+       (SELECT COUNT(*) FROM final.customer_feedback WHERE order_id = 7) AS feedback_of_7;
 DELETE FROM mvp.orders WHERE status = 'cancelled';
+SELECT 'after' AS step,
+       (SELECT COUNT(*) FROM mvp.order_items      WHERE order_id = 7) AS order_items_of_7,
+       (SELECT COUNT(*) FROM final.customer_feedback WHERE order_id = 7) AS feedback_of_7;
 
 -- Not deleted on purpose:
 --   locations, staff, menu_items, customers, suppliers, ingredients — referenced by
@@ -305,6 +315,12 @@ DO $$ BEGIN
   INSERT INTO mvp.order_items (order_id, menu_item_id, quantity, price) VALUES (1, 1, 1, 180.00);
   RAISE EXCEPTION 'NOT REJECTED';
 EXCEPTION WHEN unique_violation THEN RAISE NOTICE 'OK rejected: duplicate dish line, use quantity';
+END $$;
+
+DO $$ BEGIN
+  INSERT INTO mvp.orders (location_id, type) VALUES (1, 'delivery');  -- no delivery_address
+  RAISE EXCEPTION 'NOT REJECTED';
+EXCEPTION WHEN check_violation THEN RAISE NOTICE 'OK rejected: delivery without address';
 END $$;
 
 DO $$ BEGIN

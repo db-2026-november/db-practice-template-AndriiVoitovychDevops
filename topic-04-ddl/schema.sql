@@ -133,6 +133,10 @@ ALTER TABLE mvp.orders
 ALTER TABLE mvp.orders DROP CONSTRAINT orders_type_check;
 ALTER TABLE mvp.orders ADD CONSTRAINT orders_type_check
     CHECK (type IN ('dine_in', 'takeaway', 'delivery'));
+-- delivery needs an address; other order types must not have one
+ALTER TABLE mvp.orders ADD COLUMN delivery_address VARCHAR(255);
+ALTER TABLE mvp.orders ADD CONSTRAINT orders_delivery_address_check
+    CHECK ((type = 'delivery') = (delivery_address IS NOT NULL));
 
 ALTER TABLE mvp.basic_inventory
     ADD COLUMN ingredient_id INT REFERENCES final.ingredients(ingredient_id);  -- link to dictionary
@@ -168,7 +172,7 @@ CREATE TABLE final.customer_feedback (
 CREATE TABLE final.shift_schedules (
     shift_id    SERIAL PRIMARY KEY,
     staff_id    INT NOT NULL,
-    location_id INT NOT NULL REFERENCES mvp.locations(location_id),
+    location_id INT NOT NULL,  -- checked by the composite FK below (staff -> location)
     shift_date  DATE NOT NULL,
     start_time  TIME NOT NULL,
     end_time    TIME NOT NULL,
