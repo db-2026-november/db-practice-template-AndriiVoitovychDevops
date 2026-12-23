@@ -1,138 +1,177 @@
 // Restaurant Management System (Variant 3)
 // Contribution: Andrii Voitovych — whole diagram (solo project)
+// Names are snake_case, the same as in topic-04-ddl/schema.sql.
 // MVP tables are prefixed "mvp.", Final version tables are prefixed "final."
-// MVP tables do not depend on Final tables. Columns marked "FINAL" are added
-// to MVP tables by ALTER TABLE in the Final version (see topic-04-ddl/schema.sql).
+// MVP tables do not depend on Final tables. Columns marked "FINAL column" are
+// added to MVP tables by ALTER TABLE in the Final version.
+//
+// Conscious simplifications (decisions, not gaps):
+//  * one shared menu and price for the whole chain (no location_menu_items);
+//  * a staff member works at exactly one location, so a shift is always at
+//    the person's own location (no covering in another restaurant);
+//  * menu category is a fixed list (CHECK), not a dictionary table yet;
+//  * derived values are not stored: dish cost, location capacity,
+//    the customer of a feedback.
 
 // ===== MVP =====
 
-Table mvp.Locations {
-  LocationID    int [pk]
-  Name          varchar [unique]
-  Address       varchar
-  Contacts      varchar
-  NumberOfSeats int
-  Status        varchar [note: 'open | closed | renovation']
+Table mvp.locations {
+  location_id int [pk, increment]
+  name        varchar(100) [not null, unique]
+  address     varchar(255) [not null]
+  phone       varchar(30)
+  email       varchar(100)
+  status      varchar(20) [not null, default: 'open', note: 'open | closed | renovation']
+  Note: 'Capacity is derived: SUM(seats) of final.restaurant_tables'
 }
 
-Table mvp.Staff {
-  StaffID    int [pk]
-  Name       varchar
-  Position   varchar [note: 'chef | server | manager']
-  LocationID int [ref: > mvp.Locations.LocationID]
+Table mvp.staff {
+  staff_id    int [pk, increment]
+  name        varchar(100) [not null]
+  position    varchar(30) [not null, note: 'chef | server | manager']
+  location_id int [not null, ref: > mvp.locations.location_id]
+  is_active   boolean [not null, default: true, note: 'staff are deactivated, not deleted']
 
   indexes {
-    (StaffID, LocationID) [unique, note: 'target of composite FKs from Orders and ShiftSchedules']
+    (staff_id, location_id) [unique, note: 'target of composite FKs from orders and shift_schedules']
   }
 }
 
-Table mvp.MenuItems {
-  MenuItemID      int [pk]
-  Name            varchar [unique]
-  Category        varchar [note: 'appetizer | main | dessert | drink']
-  Price           decimal [note: 'current menu price']
-  PrepTimeMinutes int
+Table mvp.menu_items {
+  menu_item_id      int [pk, increment]
+  name              varchar(100) [not null, unique]
+  category          varchar(30) [not null, note: 'appetizer | main | dessert | drink']
+  price             numeric(8,2) [not null, note: 'current selling price, shared by all locations']
+  prep_time_minutes int
+  Note: 'Cost price is derived: SUM(menu_item_ingredients.amount * supplier_ingredients.unit_price)'
 }
 
-Table mvp.Orders {
-  OrderID    int [pk]
-  LocationID int [ref: > mvp.Locations.LocationID]
-  StaffID    int [note: 'nullable; (StaffID, LocationID) -> Staff: staff must work at this location']
-  CustomerID int [ref: > final.Customers.CustomerID, note: 'FINAL column, NULL = anonymous guest']
-  Type       varchar [note: 'MVP: dine_in | takeaway; FINAL adds delivery']
-  DeliveryAddress varchar [note: 'FINAL column, required only when Type = delivery']
-  Status     varchar [note: 'new | cooking | served | paid | cancelled']
-  OrderTime  timestamp
+Table mvp.orders {
+  order_id         int [pk, increment]
+  location_id      int [not null, ref: > mvp.locations.location_id]
+  staff_id         int [note: 'nullable = not assigned; part of composite FK (staff_id, location_id) -> staff']
+  customer_id      int [ref: > final.customers.customer_id, note: 'FINAL column, NULL = anonymous guest']
+  type             varchar(20) [not null, note: 'MVP: dine_in | takeaway; FINAL adds delivery']
+  status           varchar(20) [not null, default: 'new', note: 'new | cooking | served | paid | cancelled']
+  order_time       timestamptz [not null, default: `now()`]
+  delivery_address varchar(255) [note: 'FINAL column, required if and only if type = delivery']
 }
-// composite FK (StaffID, LocationID) -> Staff (StaffID, LocationID)
-Ref: mvp.Orders.(StaffID, LocationID) > mvp.Staff.(StaffID, LocationID)
+// composite FK: the server works at the location of the order
+Ref: mvp.orders.(staff_id, location_id) > mvp.staff.(staff_id, location_id)
 
-Table mvp.OrderItems {
-  OrderItemID int [pk]
-  OrderID     int [ref: > mvp.Orders.OrderID]
-  MenuItemID  int [ref: > mvp.MenuItems.MenuItemID]
-  Quantity    int
-  Price       decimal [note: 'price at the moment of order (menu price can change later)']
+Table mvp.order_items {
+  order_id     int [ref: > mvp.orders.order_id]
+  menu_item_id int [ref: > mvp.menu_items.menu_item_id]
+  quantity     int [not null, default: 1]
+  price        numeric(8,2) [not null, note: 'price at the moment of order (menu price can change later)']
 
   indexes {
-    (OrderID, MenuItemID) [unique]
+    (order_id, menu_item_id) [pk]
   }
 }
 
-Table mvp.BasicInventory {
-  BasicInventoryID int [pk]
-  LocationID       int [ref: > mvp.Locations.LocationID]
-  IngredientID     int [ref: > final.Ingredients.IngredientID, note: 'FINAL column']
-  Name             varchar
-  Quantity         decimal
-  Unit             varchar [note: 'kg | l | pcs']
+Table mvp.basic_inventory {
+  basic_inventory_id int [pk, increment]
+  location_id        int [not null, ref: > mvp.locations.location_id]
+  name               varchar(100) [note: 'own description; NULL when ingredient_id is set']
+  quantity           numeric(10,2) [not null]
+  unit               varchar(10) [note: 'kg | l | pcs; NULL when ingredient_id is set']
+  ingredient_id      int [ref: > final.ingredients.ingredient_id, note: 'FINAL column']
+  Note: '''
+  Rule (FINAL): a stock line is described EITHER by ingredient_id
+  (name and unit are taken from final.ingredients) OR by its own name + unit,
+  never both. One line per ingredient per location.
+  '''
 }
 
 // ===== FINAL =====
 
-Table final.Customers {
-  CustomerID int [pk]
-  Name       varchar
-  Phone      varchar [unique]
-  Email      varchar [unique]
-  Note: 'at least one of Phone / Email is required'
+Table final.customers {
+  customer_id int [pk, increment]
+  name        varchar(100) [not null]
+  phone       varchar(30) [unique]
+  email       varchar(100) [unique]
+  Note: 'at least one of phone / email is required (CHECK)'
 }
 
-Table final.Suppliers {
-  SupplierID int [pk]
-  Name       varchar [unique]
-  Phone      varchar
-  Email      varchar
-  Address    varchar
+Table final.suppliers {
+  supplier_id int [pk, increment]
+  name        varchar(100) [not null, unique]
+  phone       varchar(30)
+  email       varchar(100)
+  address     varchar(255)
 }
 
-Table final.Ingredients {
-  IngredientID int [pk]
-  Name         varchar [unique]
-  Unit         varchar [note: 'kg | l | pcs']
-  SupplierID   int [ref: > final.Suppliers.SupplierID]
+Table final.ingredients {
+  ingredient_id int [pk, increment]
+  name          varchar(100) [not null, unique]
+  unit          varchar(10) [not null, note: 'kg | l | pcs']
 }
 
-Table final.MenuItemIngredients {
-  MenuItemID   int [ref: > mvp.MenuItems.MenuItemID]
-  IngredientID int [ref: > final.Ingredients.IngredientID]
-  Amount       decimal [note: 'per 1 portion']
+Table final.supplier_ingredients {
+  supplier_id   int [ref: > final.suppliers.supplier_id]
+  ingredient_id int [ref: > final.ingredients.ingredient_id]
+  unit_price    numeric(10,2) [not null, note: 'price of 1 unit from this supplier']
 
   indexes {
-    (MenuItemID, IngredientID) [pk]
+    (supplier_id, ingredient_id) [pk]
+  }
+  Note: 'M:N: one ingredient can be bought from several suppliers at different prices'
+}
+
+Table final.menu_item_ingredients {
+  menu_item_id  int [ref: > mvp.menu_items.menu_item_id]
+  ingredient_id int [ref: > final.ingredients.ingredient_id]
+  amount        numeric(8,3) [not null, note: 'per 1 portion, in ingredient unit']
+
+  indexes {
+    (menu_item_id, ingredient_id) [pk]
   }
 }
 
-Table final.Reservations {
-  ReservationID   int [pk]
-  LocationID      int [ref: > mvp.Locations.LocationID]
-  CustomerID      int [ref: > final.Customers.CustomerID]
-  TableNumber     int
-  ReservationTime timestamp
-  PartySize       int
-  Status          varchar [note: 'booked | seated | cancelled | no_show']
-  Note: 'unique (LocationID, TableNumber, ReservationTime) only for booked/seated (partial unique index)'
-}
-
-Table final.CustomerFeedback {
-  FeedbackID int [pk]
-  OrderID    int [unique, ref: - mvp.Orders.OrderID]
-  CustomerID int [ref: > final.Customers.CustomerID]
-  Rating     int [note: '1..5']
-  Comment    text
-}
-
-Table final.ShiftSchedules {
-  ShiftID    int [pk]
-  StaffID    int [note: 'part of composite FK to Staff']
-  LocationID int [note: 'part of composite FK to Staff (location is checked through Staff)']
-  ShiftDate  date
-  StartTime  time
-  EndTime    time
+Table final.restaurant_tables {
+  location_id  int [ref: > mvp.locations.location_id]
+  table_number int
+  seats        int [not null, note: '1..20']
 
   indexes {
-    (StaffID, ShiftDate) [unique]
+    (location_id, table_number) [pk]
   }
+}
+
+Table final.reservations {
+  reservation_id int [pk, increment]
+  location_id    int [not null]
+  table_number   int [not null]
+  customer_id    int [not null, ref: > final.customers.customer_id]
+  reserved_from  timestamptz [not null]
+  reserved_to    timestamptz [not null, note: '> reserved_from']
+  party_size     int [not null]
+  status         varchar(20) [not null, default: 'booked', note: 'booked | seated | cancelled | no_show']
+  Note: '''
+  A reservation is an interval [reserved_from, reserved_to).
+  Active (booked/seated) reservations of one table must not overlap (EXCLUDE constraint).
+  party_size <= restaurant_tables.seats: trigger in topic 12.
+  '''
+}
+Ref: final.reservations.(location_id, table_number) > final.restaurant_tables.(location_id, table_number)
+
+Table final.customer_feedback {
+  feedback_id int [pk, increment]
+  order_id    int [not null, unique, ref: - mvp.orders.order_id]
+  rating      int [not null, note: '1..5']
+  comment     text
+  created_at  timestamptz [not null, default: `now()`]
+  Note: 'The customer is taken from orders.customer_id (JOIN), not stored here (3NF)'
+}
+
+Table final.shift_schedules {
+  shift_id    int [pk, increment]
+  staff_id    int [not null, note: 'part of composite FK to staff']
+  location_id int [not null, note: 'part of composite FK to staff: always the own location of this person']
+  shift_start timestamptz [not null]
+  shift_end   timestamptz [not null, note: '> shift_start; night shifts cross midnight']
+  Note: 'Shifts of one person must not overlap (EXCLUDE constraint)'
 }
 // composite FK: the shift is at the location where the person works
-Ref: final.ShiftSchedules.(StaffID, LocationID) > mvp.Staff.(StaffID, LocationID)
+Ref: final.shift_schedules.(staff_id, location_id) > mvp.staff.(staff_id, location_id)

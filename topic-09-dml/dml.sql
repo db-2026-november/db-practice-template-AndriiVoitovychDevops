@@ -5,7 +5,11 @@
 --   psql -U postgres -d restaurant -f dml.sql
 -- Re-run: run schema.sql again first. It drops and recreates both schemas,
 -- so dml.sql always starts from empty tables and the fixed ids below are valid.
+-- All personal data is fictional (example.com emails, fake phones).
 -- =====================================================================
+
+-- all literal times below are local time of the chain
+SET timezone = 'Europe/Kyiv';
 
 BEGIN;
 
@@ -13,18 +17,19 @@ BEGIN;
 -- 1. REFERENCE DATA
 -- =====================================================================
 
-INSERT INTO mvp.locations (name, address, contacts, number_of_seats, status) VALUES
-  ('Kyiv Center',      'Khreshchatyk St 1, Kyiv',       '+380440000001', 60, 'open'),
-  ('Kyiv Podil',       'Sahaidachnoho St 12, Kyiv',     '+380440000002', 45, 'open'),
-  ('Lviv Old Town',    'Rynok Sq 5, Lviv',              '+380320000001', 40, 'open'),
-  ('Lviv Railway',     'Dvirtseva Sq 1, Lviv',          '+380320000002', 30, 'open'),
-  ('Odesa Port',       'Derybasivska St 10, Odesa',     '+380480000001', 70, 'open'),
-  ('Kharkiv Center',   'Sumska St 20, Kharkiv',         '+380570000001', 50, 'renovation'),
-  ('Dnipro Embankment','Naberezhna St 7, Dnipro',       '+380560000001', 55, 'open'),
-  ('Vinnytsia Square', 'Soborna St 33, Vinnytsia',      '+380430000001', 35, 'open'),
-  ('Ivano-Frankivsk',  'Nezalezhnosti St 4, I-Frankivsk','+380340000001', 25, 'open'),
-  ('Uzhhorod Castle',  'Kapitulna St 2, Uzhhorod',      '+380310000001', 20, 'closed');
+INSERT INTO mvp.locations (name, address, phone, email, status) VALUES
+  ('Kyiv Center',      'Khreshchatyk St 1, Kyiv',        '+380440000001', 'kyiv.center@restaurant.example.com', 'open'),
+  ('Kyiv Podil',       'Sahaidachnoho St 12, Kyiv',      '+380440000002', 'kyiv.podil@restaurant.example.com',  'open'),
+  ('Lviv Old Town',    'Rynok Sq 5, Lviv',               '+380320000001', 'lviv.old@restaurant.example.com',    'open'),
+  ('Lviv Railway',     'Dvirtseva Sq 1, Lviv',           '+380320000002', NULL,                                 'open'),
+  ('Odesa Port',       'Derybasivska St 10, Odesa',      '+380480000001', 'odesa@restaurant.example.com',       'open'),
+  ('Kharkiv Center',   'Sumska St 20, Kharkiv',          '+380570000001', 'kharkiv@restaurant.example.com',     'renovation'),
+  ('Dnipro Embankment','Naberezhna St 7, Dnipro',        '+380560000001', 'dnipro@restaurant.example.com',      'open'),
+  ('Vinnytsia Square', 'Soborna St 33, Vinnytsia',       '+380430000001', NULL,                                 'open'),
+  ('Ivano-Frankivsk',  'Nezalezhnosti St 4, I-Frankivsk','+380340000001', 'if@restaurant.example.com',          'open'),
+  ('Uzhhorod Castle',  'Kapitulna St 2, Uzhhorod',       '+380310000001', NULL,                                 'closed');
 
+-- one shared menu for the whole chain (conscious design choice, see DBML)
 INSERT INTO mvp.menu_items (name, category, price, prep_time_minutes) VALUES
   ('Borscht',          'main',      180.00, 15),
   ('Varenyky',         'main',      150.00, 12),
@@ -80,32 +85,51 @@ INSERT INTO mvp.staff (name, position, location_id) VALUES
   ('Staff Chef 4',    'chef',    5),
   ('Staff Server 5',  'server',  5);
 
-INSERT INTO final.ingredients (name, unit, supplier_id) VALUES
-  ('Beetroot',        'kg',  1),
-  ('Cabbage',         'kg',  1),
-  ('Potatoes',        'kg',  6),
-  ('Flour',           'kg',  5),
-  ('Cottage cheese',  'kg',  2),
-  ('Milk',            'l',   2),
-  ('Pork',            'kg',  3),
-  ('Chicken fillet',  'kg',  3),
-  ('Herring',         'kg',  4),
-  ('Honey',           'kg',  7),
-  ('Eggs',            'pcs', 1),
-  ('Dried fruit',     'kg',  9);
+INSERT INTO final.ingredients (name, unit) VALUES
+  ('Beetroot',        'kg'),
+  ('Cabbage',         'kg'),
+  ('Potatoes',        'kg'),
+  ('Flour',           'kg'),
+  ('Cottage cheese',  'kg'),
+  ('Milk',            'l'),
+  ('Pork',            'kg'),
+  ('Chicken fillet',  'kg'),
+  ('Herring',         'kg'),
+  ('Honey',           'kg'),
+  ('Eggs',            'pcs'),
+  ('Dried fruit',     'kg');
 
-INSERT INTO mvp.basic_inventory (location_id, ingredient_id, name, quantity, unit) VALUES
-  (1, 1,  'Beetroot',       25.00, 'kg'),
-  (1, 2,  'Cabbage',        18.00, 'kg'),
-  (1, 4,  'Flour',          40.00, 'kg'),
-  (1, 11, 'Eggs',          120.00, 'pcs'),
-  (2, 3,  'Potatoes',       30.00, 'kg'),
-  (2, 8,  'Chicken fillet', 12.00, 'kg'),
-  (3, 1,  'Beetroot',        8.50, 'kg'),
-  (3, 6,  'Milk',           12.00, 'l'),
-  (3, 5,  'Cottage cheese',  6.00, 'kg'),
-  (5, 9,  'Herring',         7.00, 'kg'),
-  (5, 10, 'Honey',           4.00, 'kg');
+-- one ingredient can be bought from several suppliers at different prices (M:N)
+INSERT INTO final.supplier_ingredients (supplier_id, ingredient_id, unit_price) VALUES
+  (1, 1,  12.50), (6, 1,  11.80),   -- Beetroot: two suppliers
+  (1, 2,   9.00), (6, 2,   8.50),   -- Cabbage: two suppliers
+  (6, 3,   8.00),
+  (5, 4,  15.00), (10, 4, 14.20),   -- Flour: two suppliers
+  (2, 5, 120.00),
+  (2, 6,  32.00),
+  (3, 7, 180.00),
+  (3, 8, 160.00),
+  (4, 9, 140.00),
+  (7, 10, 250.00),
+  (1, 11,   4.50), (2, 11,  4.20),  -- Eggs: two suppliers
+  (9, 12,  95.00);
+
+-- stock lines linked to the dictionary: name and unit come from final.ingredients
+INSERT INTO mvp.basic_inventory (location_id, ingredient_id, quantity) VALUES
+  (1, 1,   25.00),
+  (1, 2,   18.00),
+  (1, 4,   40.00),
+  (1, 11, 120.00),
+  (2, 3,   30.00),
+  (2, 8,   12.00),
+  (3, 1,    8.50),
+  (3, 6,   12.00),
+  (3, 5,    6.00),
+  (5, 9,    7.00),
+  (5, 10,   4.00);
+-- a stock item that is not an ingredient: described by its own name + unit
+INSERT INTO mvp.basic_inventory (location_id, name, quantity, unit) VALUES
+  (2, 'Paper napkins', 500, 'pcs');
 
 INSERT INTO final.menu_item_ingredients (menu_item_id, ingredient_id, amount) VALUES
   (1, 1, 0.150), (1, 2, 0.100), (1, 3, 0.080),   -- Borscht
@@ -117,6 +141,15 @@ INSERT INTO final.menu_item_ingredients (menu_item_id, ingredient_id, amount) VA
   (8, 5, 0.150), (8, 4, 0.030),                  -- Syrnyky
   (9, 10, 0.040), (9, 4, 0.060),                 -- Honey cake
   (10, 12, 0.050);                               -- Uzvar
+
+-- physical tables of each location
+INSERT INTO final.restaurant_tables (location_id, table_number, seats) VALUES
+  (1, 1, 2), (1, 2, 2), (1, 5, 4), (1, 8, 6),
+  (2, 1, 2), (2, 7, 6),
+  (3, 1, 4), (3, 4, 4),
+  (5, 3, 2), (5, 10, 8),
+  (7, 6, 12),
+  (8, 3, 4);
 
 -- =====================================================================
 -- 3. TRANSACTIONAL DATA
@@ -151,45 +184,49 @@ INSERT INTO mvp.order_items (order_id, menu_item_id, quantity, price) VALUES
   (11, 9, 2, 130.00),
   (12, 3, 1, 170.00), (12, 10, 1, 50.00);
 
-INSERT INTO final.reservations (location_id, customer_id, table_number, reservation_time, party_size, status) VALUES
-  (1, 1,  5, '2026-12-05 19:00', 4,  'booked'),
-  (1, 4,  2, '2026-12-05 19:00', 2,  'booked'),
-  (2, 2,  7, '2026-12-06 18:30', 6,  'booked'),
-  (3, 3,  1, '2026-12-06 20:00', 2,  'booked'),
-  (3, 6,  4, '2026-11-22 13:30', 3,  'seated'),
-  (5, 7, 10, '2026-12-07 21:00', 8,  'booked'),
-  (5, 8,  3, '2026-11-23 20:30', 2,  'no_show'),
-  (1, 9,  8, '2026-12-08 12:00', 5,  'booked'),
-  (2, 10, 1, '2026-12-08 13:00', 2,  'cancelled'),
-  (7, 5,  6, '2026-12-09 19:30', 12, 'booked'),
-  (8, 1,  3, '2026-12-10 18:00', 4,  'booked');
+-- a reservation is an interval: from .. to (usually 2 hours)
+INSERT INTO final.reservations (location_id, table_number, customer_id, reserved_from, reserved_to, party_size, status) VALUES
+  (1, 5,  1,  '2026-12-05 19:00', '2026-12-05 21:00', 4,  'booked'),
+  (1, 2,  4,  '2026-12-05 19:00', '2026-12-05 21:00', 2,  'booked'),
+  (2, 7,  2,  '2026-12-06 18:30', '2026-12-06 20:30', 6,  'booked'),
+  (3, 1,  3,  '2026-12-06 20:00', '2026-12-06 22:00', 2,  'booked'),
+  (3, 4,  6,  '2026-11-22 13:30', '2026-11-22 15:00', 3,  'seated'),
+  (5, 10, 7,  '2026-12-07 21:00', '2026-12-07 23:00', 8,  'booked'),
+  (5, 3,  8,  '2026-11-23 20:30', '2026-11-23 22:00', 2,  'no_show'),
+  (1, 8,  9,  '2026-12-08 12:00', '2026-12-08 14:00', 5,  'booked'),
+  (2, 1,  10, '2026-12-08 13:00', '2026-12-08 14:30', 2,  'cancelled'),
+  (7, 6,  5,  '2026-12-09 19:30', '2026-12-09 22:30', 12, 'booked'),
+  (8, 3,  1,  '2026-12-10 18:00', '2026-12-10 20:00', 4,  'booked');
 
-INSERT INTO final.customer_feedback (order_id, customer_id, rating, comment) VALUES
-  (1,  1,    5, 'Best borscht in town'),
-  (2,  NULL, 4, 'Quick takeaway'),
-  (3,  4,    5, 'Chicken Kyiv was perfect'),
-  (4,  2,    4, 'Cozy place'),
-  (5,  5,    3, 'Delivery was 20 minutes late'),
-  (6,  3,    4, NULL),
-  (7,  NULL, 1, 'Order was cancelled without explanation'),
-  (8,  6,    5, 'Great herring salad'),
-  (9,  7,    2, 'Food arrived cold'),
-  (11, NULL, 4, 'Honey cake is great'),
-  (12, 9,    5, 'Holubtsi like at grandma''s');
+-- the customer of a feedback is taken from its order (JOIN), not stored twice
+INSERT INTO final.customer_feedback (order_id, rating, comment) VALUES
+  (1,  5, 'Best borscht in town'),
+  (2,  4, 'Quick takeaway'),
+  (3,  5, 'Chicken Kyiv was perfect'),
+  (4,  4, 'Cozy place'),
+  (5,  3, 'Delivery was 20 minutes late'),
+  (6,  4, NULL),
+  (7,  1, 'Order was cancelled without explanation'),
+  (8,  5, 'Great herring salad'),
+  (9,  2, 'Food arrived cold'),
+  (11, 4, 'Honey cake is great'),
+  (12, 5, 'Holubtsi like at grandma''s');
 
-INSERT INTO final.shift_schedules (staff_id, location_id, shift_date, start_time, end_time) VALUES
-  (1,  1, '2026-12-01', '09:00', '18:00'),
-  (2,  1, '2026-12-01', '08:00', '16:00'),
-  (3,  1, '2026-12-01', '12:00', '22:00'),
-  (4,  1, '2026-12-02', '12:00', '22:00'),
-  (5,  2, '2026-12-01', '09:00', '18:00'),
-  (6,  2, '2026-12-01', '08:00', '16:00'),
-  (7,  2, '2026-12-01', '14:00', '23:00'),
-  (8,  3, '2026-12-01', '09:00', '18:00'),
-  (9,  3, '2026-12-01', '08:00', '16:00'),
-  (10, 3, '2026-12-01', '12:00', '22:00'),
-  (11, 5, '2026-12-01', '10:00', '20:00'),
-  (12, 5, '2026-12-01', '12:00', '23:00');
+-- shifts are full start/end timestamps, so a night shift is allowed
+INSERT INTO final.shift_schedules (staff_id, location_id, shift_start, shift_end) VALUES
+  (1,  1, '2026-12-01 09:00', '2026-12-01 18:00'),
+  (2,  1, '2026-12-01 08:00', '2026-12-01 16:00'),
+  (3,  1, '2026-12-01 12:00', '2026-12-01 22:00'),
+  (4,  1, '2026-12-02 12:00', '2026-12-02 22:00'),
+  (5,  2, '2026-12-01 09:00', '2026-12-01 18:00'),
+  (6,  2, '2026-12-01 08:00', '2026-12-01 16:00'),
+  (7,  2, '2026-12-01 14:00', '2026-12-01 23:00'),
+  (7,  2, '2026-12-02 18:00', '2026-12-03 02:00'),   -- night shift across midnight
+  (8,  3, '2026-12-01 09:00', '2026-12-01 18:00'),
+  (9,  3, '2026-12-01 08:00', '2026-12-01 16:00'),
+  (10, 3, '2026-12-01 12:00', '2026-12-01 22:00'),
+  (11, 5, '2026-12-01 10:00', '2026-12-01 20:00'),
+  (12, 5, '2026-12-01 12:00', '2026-12-01 23:00');
 
 COMMIT;
 
@@ -207,30 +244,37 @@ SELECT m.name, m.price AS menu_price, oi.order_id, oi.price AS order_price
 FROM mvp.order_items oi JOIN mvp.menu_items m USING (menu_item_id)
 WHERE m.name = 'Borscht';
 
--- Kitchen used ingredients: decrease stock
+-- Kitchen used ingredients: decrease stock of beetroot at Kyiv Center
 UPDATE mvp.basic_inventory SET quantity = quantity - 2.5
-WHERE location_id = 1 AND name = 'Beetroot';
+WHERE location_id = 1 AND ingredient_id = 1;
+
+-- Supplier raised the price of beetroot
+UPDATE final.supplier_ingredients SET unit_price = 13.20
+WHERE supplier_id = 1 AND ingredient_id = 1;
 
 -- Location reopened after renovation
 UPDATE mvp.locations SET status = 'open' WHERE name = 'Kharkiv Center';
 
 -- Guest arrived: reservation is now seated
 UPDATE final.reservations SET status = 'seated'
-WHERE location_id = 1 AND table_number = 5 AND reservation_time = '2026-12-05 19:00';
+WHERE location_id = 1 AND table_number = 5 AND reserved_from = '2026-12-05 19:00';
 
 -- Customer cancelled a reservation: the row stays for history,
--- and the same table/time can be booked again (partial unique index)
+-- and the same table/time can be booked again (exclusion ignores cancelled rows)
 UPDATE final.reservations SET status = 'cancelled'
-WHERE location_id = 3 AND table_number = 1 AND reservation_time = '2026-12-06 20:00';
-INSERT INTO final.reservations (location_id, customer_id, table_number, reservation_time, party_size, status)
-VALUES (3, 2, 1, '2026-12-06 20:00', 3, 'booked');
+WHERE location_id = 3 AND table_number = 1 AND reserved_from = '2026-12-06 20:00';
+INSERT INTO final.reservations (location_id, table_number, customer_id, reserved_from, reserved_to, party_size, status)
+VALUES (3, 1, 2, '2026-12-06 20:00', '2026-12-06 22:00', 3, 'booked');
 
 -- Shift extended by 2 hours
-UPDATE final.shift_schedules SET end_time = '20:00'
-WHERE staff_id = 1 AND shift_date = '2026-12-01';
+UPDATE final.shift_schedules SET shift_end = '2026-12-01 20:00'
+WHERE staff_id = 1 AND shift_start = '2026-12-01 09:00';
 
 -- Customer added an email
 UPDATE final.customers SET email = 'c2@example.com' WHERE phone = '+380500000002';
+
+-- A chef left the company: deactivated, not deleted (shift history stays)
+UPDATE mvp.staff SET is_active = false WHERE staff_id = 11;
 
 -- =====================================================================
 -- 5. DELETE SCENARIOS
@@ -251,16 +295,17 @@ DELETE FROM mvp.basic_inventory WHERE quantity = 0;
 
 -- Delete a cancelled order: its order_items and feedback are removed by ON DELETE CASCADE
 SELECT 'before' AS step,
-       (SELECT COUNT(*) FROM mvp.order_items      WHERE order_id = 7) AS order_items_of_7,
+       (SELECT COUNT(*) FROM mvp.order_items         WHERE order_id = 7) AS order_items_of_7,
        (SELECT COUNT(*) FROM final.customer_feedback WHERE order_id = 7) AS feedback_of_7;
 DELETE FROM mvp.orders WHERE status = 'cancelled';
 SELECT 'after' AS step,
-       (SELECT COUNT(*) FROM mvp.order_items      WHERE order_id = 7) AS order_items_of_7,
+       (SELECT COUNT(*) FROM mvp.order_items         WHERE order_id = 7) AS order_items_of_7,
        (SELECT COUNT(*) FROM final.customer_feedback WHERE order_id = 7) AS feedback_of_7;
 
 -- Not deleted on purpose:
---   locations, staff, menu_items, customers, suppliers, ingredients — referenced by
---   historical orders/recipes; in real life they are deactivated (status), not deleted.
+--   locations, staff, menu_items, customers, suppliers, ingredients, restaurant_tables —
+--   referenced by historical orders/recipes/reservations/shifts; in real life they are
+--   deactivated (status / is_active), not deleted.
 
 -- =====================================================================
 -- 6. CONSTRAINT VALIDATION (each statement must be rejected)
@@ -279,17 +324,32 @@ EXCEPTION WHEN check_violation THEN RAISE NOTICE 'OK rejected: rating outside 1.
 END $$;
 
 DO $$ BEGIN
-  INSERT INTO final.shift_schedules (staff_id, location_id, shift_date, start_time, end_time)
-  VALUES (2, 1, '2026-12-03', '18:00', '09:00');
+  INSERT INTO final.shift_schedules (staff_id, location_id, shift_start, shift_end)
+  VALUES (2, 1, '2026-12-03 18:00', '2026-12-03 09:00');
   RAISE EXCEPTION 'NOT REJECTED';
 EXCEPTION WHEN check_violation THEN RAISE NOTICE 'OK rejected: shift ends before it starts';
 END $$;
 
 DO $$ BEGIN
-  INSERT INTO final.reservations (location_id, customer_id, table_number, reservation_time, party_size)
-  VALUES (1, 2, 2, '2026-12-05 19:00', 2);
+  INSERT INTO final.shift_schedules (staff_id, location_id, shift_start, shift_end)
+  VALUES (1, 1, '2026-12-01 17:00', '2026-12-01 21:00');  -- staff 1 works 09:00-20:00
   RAISE EXCEPTION 'NOT REJECTED';
-EXCEPTION WHEN unique_violation THEN RAISE NOTICE 'OK rejected: table already booked';
+EXCEPTION WHEN exclusion_violation THEN RAISE NOTICE 'OK rejected: overlapping shifts of one person';
+END $$;
+
+DO $$ BEGIN
+  -- table 2 at Kyiv Center is booked 19:00-21:00
+  INSERT INTO final.reservations (location_id, table_number, customer_id, reserved_from, reserved_to, party_size)
+  VALUES (1, 2, 2, '2026-12-05 19:30', '2026-12-05 21:30', 2);
+  RAISE EXCEPTION 'NOT REJECTED';
+EXCEPTION WHEN exclusion_violation THEN RAISE NOTICE 'OK rejected: reservation overlaps 19:00-21:00';
+END $$;
+
+DO $$ BEGIN
+  INSERT INTO final.reservations (location_id, table_number, customer_id, reserved_from, reserved_to, party_size)
+  VALUES (1, 99, 2, '2026-12-20 19:00', '2026-12-20 21:00', 2);
+  RAISE EXCEPTION 'NOT REJECTED';
+EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'OK rejected: table does not exist';
 END $$;
 
 DO $$ BEGIN
@@ -299,14 +359,20 @@ EXCEPTION WHEN check_violation THEN RAISE NOTICE 'OK rejected: customer without 
 END $$;
 
 DO $$ BEGIN
+  INSERT INTO final.customers (name, email) VALUES ('Bad Email', 'a@b');
+  RAISE EXCEPTION 'NOT REJECTED';
+EXCEPTION WHEN check_violation THEN RAISE NOTICE 'OK rejected: email without domain zone';
+END $$;
+
+DO $$ BEGIN
   INSERT INTO mvp.orders (location_id, staff_id, type) VALUES (2, 3, 'dine_in');  -- staff 3 works at location 1
   RAISE EXCEPTION 'NOT REJECTED';
 EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'OK rejected: staff from another location';
 END $$;
 
 DO $$ BEGIN
-  INSERT INTO final.shift_schedules (staff_id, location_id, shift_date, start_time, end_time)
-  VALUES (3, 2, '2026-12-03', '09:00', '18:00');  -- staff 3 works at location 1
+  INSERT INTO final.shift_schedules (staff_id, location_id, shift_start, shift_end)
+  VALUES (3, 2, '2026-12-03 09:00', '2026-12-03 18:00');  -- staff 3 works at location 1
   RAISE EXCEPTION 'NOT REJECTED';
 EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'OK rejected: shift at another location';
 END $$;
@@ -324,6 +390,14 @@ EXCEPTION WHEN check_violation THEN RAISE NOTICE 'OK rejected: delivery without 
 END $$;
 
 DO $$ BEGIN
+  -- Milk (l) from the dictionary plus an own, contradicting name and unit
+  INSERT INTO mvp.basic_inventory (location_id, ingredient_id, name, quantity, unit)
+  VALUES (2, 6, 'Not milk', 5, 'pcs');
+  RAISE EXCEPTION 'NOT REJECTED';
+EXCEPTION WHEN check_violation THEN RAISE NOTICE 'OK rejected: stock line with both ingredient_id and own name/unit';
+END $$;
+
+DO $$ BEGIN
   INSERT INTO mvp.orders (location_id, type) VALUES (999, 'dine_in');
   RAISE EXCEPTION 'NOT REJECTED';
 EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'OK rejected: location does not exist';
@@ -335,8 +409,47 @@ DO $$ BEGIN
 EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'OK rejected: location with staff/orders cannot be deleted';
 END $$;
 
+DO $$ BEGIN
+  DELETE FROM mvp.staff WHERE staff_id = 11;  -- has shifts, no orders
+  RAISE EXCEPTION 'NOT REJECTED';
+EXCEPTION WHEN foreign_key_violation THEN RAISE NOTICE 'OK rejected: staff with shift history cannot be deleted (RESTRICT)';
+END $$;
+
+DO $$ BEGIN
+  INSERT INTO mvp.locations (location_id, name, address) VALUES (100, 'Manual id', 'Somewhere');
+  RAISE EXCEPTION 'NOT REJECTED';
+EXCEPTION WHEN generated_always THEN RAISE NOTICE 'OK rejected: manual id for GENERATED ALWAYS AS IDENTITY';
+END $$;
+
 -- =====================================================================
--- 7. CHECK RESULT
+-- 7. DERIVED VALUES (computed, not stored)
+-- =====================================================================
+
+-- Dish cost from the recipe and the cheapest supplier of each ingredient
+SELECT m.name,
+       m.price                                  AS selling_price,
+       ROUND(SUM(r.amount * best.unit_price), 2) AS cost_price
+FROM mvp.menu_items m
+JOIN final.menu_item_ingredients r USING (menu_item_id)
+JOIN (SELECT ingredient_id, MIN(unit_price) AS unit_price
+      FROM final.supplier_ingredients GROUP BY ingredient_id) best USING (ingredient_id)
+GROUP BY m.menu_item_id, m.name, m.price
+ORDER BY m.menu_item_id;
+
+-- Seating capacity of a location = sum of its tables
+SELECT l.name, SUM(t.seats) AS seats
+FROM mvp.locations l JOIN final.restaurant_tables t USING (location_id)
+GROUP BY l.location_id, l.name
+ORDER BY l.location_id;
+
+-- Customer of a feedback comes from its order
+SELECT f.feedback_id, f.order_id, o.customer_id, f.rating
+FROM final.customer_feedback f JOIN mvp.orders o USING (order_id)
+ORDER BY f.feedback_id
+LIMIT 3;
+
+-- =====================================================================
+-- 8. CHECK RESULT
 -- =====================================================================
 SELECT 'locations' AS table_name, COUNT(*) FROM mvp.locations
 UNION ALL SELECT 'staff',                 COUNT(*) FROM mvp.staff
@@ -347,7 +460,9 @@ UNION ALL SELECT 'basic_inventory',       COUNT(*) FROM mvp.basic_inventory
 UNION ALL SELECT 'customers',             COUNT(*) FROM final.customers
 UNION ALL SELECT 'suppliers',             COUNT(*) FROM final.suppliers
 UNION ALL SELECT 'ingredients',           COUNT(*) FROM final.ingredients
+UNION ALL SELECT 'supplier_ingredients',  COUNT(*) FROM final.supplier_ingredients
 UNION ALL SELECT 'menu_item_ingredients', COUNT(*) FROM final.menu_item_ingredients
+UNION ALL SELECT 'restaurant_tables',     COUNT(*) FROM final.restaurant_tables
 UNION ALL SELECT 'reservations',          COUNT(*) FROM final.reservations
 UNION ALL SELECT 'customer_feedback',     COUNT(*) FROM final.customer_feedback
 UNION ALL SELECT 'shift_schedules',       COUNT(*) FROM final.shift_schedules;
