@@ -131,33 +131,31 @@ COMMENT ON VIEW reporting.v_order_details IS
 -- Relation to design: feedback is stored per ORDER (one feedback per
 -- order, final.customer_feedback.order_id UNIQUE), not per dish.
 -- So the dish rating is derived: feedback -> order -> order_items -> dish.
---   * subquery in WHERE (IN ... GROUP BY ... HAVING) keeps only good dishes;
---   * correlated scalar subqueries in SELECT show the rating itself and
---     how many feedbacks it is based on.
+--   * the subquery in FROM (a derived table) counts the average and the
+--     number of feedbacks ONCE per dish, the outer query adds dish data;
+--   * HAVING keeps dishes with average > 4 AND at least 2 feedbacks:
+--     one single "5" is luck, not a trend.
 -- =====================================================================
 CREATE VIEW reporting.v_top_rated_menu_items AS
 SELECT m.name,
        m.category,
        m.price,
-       (SELECT ROUND(AVG(f.rating), 2)
-          FROM final.customer_feedback f
-          JOIN mvp.order_items oi ON oi.order_id = f.order_id
-         WHERE oi.menu_item_id = m.menu_item_id)   AS avg_rating,
-       (SELECT COUNT(*)
-          FROM final.customer_feedback f
-          JOIN mvp.order_items oi ON oi.order_id = f.order_id
-         WHERE oi.menu_item_id = m.menu_item_id)   AS feedback_count
+       r.avg_rating,
+       r.feedback_count
 FROM mvp.menu_items m
-WHERE m.menu_item_id IN (
-        SELECT oi.menu_item_id
+JOIN (
+        SELECT oi.menu_item_id,
+               ROUND(AVG(f.rating), 2) AS avg_rating,
+               COUNT(*)                AS feedback_count
           FROM mvp.order_items oi
           JOIN final.customer_feedback f ON f.order_id = oi.order_id
          GROUP BY oi.menu_item_id
         HAVING AVG(f.rating) > 4
-      );
+           AND COUNT(*) >= 2
+     ) r ON r.menu_item_id = m.menu_item_id;
 
 COMMENT ON VIEW reporting.v_top_rated_menu_items IS
-    'Subquery view: dishes with average order rating above 4';
+    'Subquery view: dishes with average order rating above 4 and at least 2 feedbacks';
 
 -- =====================================================================
 -- 6. UNION VIEW
@@ -198,19 +196,26 @@ COMMENT ON VIEW reporting.v_customer_activity IS
 -- (view 4). This view only aggregates it, so the JOIN rules (LEFT JOIN,
 -- price at the moment of order) are written once (DRY). If the detail
 -- view changes, this report follows automatically.
--- Only 'paid' orders are money that really came in.
+--   * starts from mvp.locations + LEFT JOIN: the owner must see ALL
+--     locations, also those without sales (revenue 0), not only 4 of 10;
+--   * only 'paid' orders are money that really came in. The condition is
+--     in ON, not in WHERE: in WHERE it would remove the locations without
+--     paid orders again (their joined columns are NULL);
+--   * avg_check is NULL when there are no orders (no division by zero).
 -- Note: PostgreSQL will not let you DROP v_order_details while this view
 -- depends on it (without CASCADE) — the dependency is tracked.
 -- =====================================================================
 CREATE VIEW reporting.v_location_revenue AS
-SELECT location_id,
-       location_name,
-       COUNT(DISTINCT order_id)   AS paid_orders,
-       SUM(line_total)            AS revenue,
-       ROUND(SUM(line_total) / COUNT(DISTINCT order_id), 2) AS avg_check
-FROM reporting.v_order_details
-WHERE order_status = 'paid'
-GROUP BY location_id, location_name;
+SELECT l.location_id,
+       l.name                                   AS location_name,
+       COUNT(DISTINCT d.order_id)               AS paid_orders,
+       COALESCE(SUM(d.line_total), 0)           AS revenue,
+       ROUND(SUM(d.line_total) / NULLIF(COUNT(DISTINCT d.order_id), 0), 2) AS avg_check
+FROM mvp.locations l
+LEFT JOIN reporting.v_order_details d
+       ON d.location_id = l.location_id
+      AND d.order_status = 'paid'
+GROUP BY l.location_id, l.name;
 
 COMMENT ON VIEW reporting.v_location_revenue IS
     'View on view: paid revenue and average check per location, built on v_order_details';
@@ -230,6 +235,9 @@ COMMENT ON VIEW reporting.v_location_revenue IS
 --   * move a drink into another category (the row would "disappear").
 -- Without CHECK OPTION both would work silently.
 -- menu_item_id is not in the view: it is GENERATED ALWAYS, the DB sets it.
+-- Limit: CHECK OPTION checks only INSERT and UPDATE. DELETE through this
+-- view works (for drinks). So the bar manager role gets only
+-- SELECT, INSERT, UPDATE on it, without DELETE (topic 11).
 -- =====================================================================
 CREATE VIEW reporting.v_bar_menu AS
 SELECT name,
@@ -269,8 +277,8 @@ SELECT * FROM reporting.v_top_rated_menu_items ORDER BY avg_rating DESC, name;
 SELECT * FROM reporting.v_customer_activity
 WHERE customer_id = 1 ORDER BY event_time;
 
--- 7. Revenue per location
-SELECT * FROM reporting.v_location_revenue ORDER BY revenue DESC;
+-- 7. Revenue per location (all 10, also with 0)
+SELECT * FROM reporting.v_location_revenue ORDER BY revenue DESC, location_name;
 
 -- 8a. CHECK OPTION, allowed: add a drink and raise a drink price.
 --     Done inside a transaction and rolled back, so the demo data stays the same.

@@ -12,8 +12,8 @@
 ## Контекст теми
 Проєкт виконано самостійно, тому всі типи views зробив один учасник:
 - horizontal `v_menu_public`, vertical `v_open_orders`, mixed `v_open_location_contacts`;
-- join `v_order_details` (6 таблиць), subquery `v_top_rated_menu_items`, UNION `v_customer_activity`;
-- view-from-view `v_location_revenue` (на основі `v_order_details`);
+- join `v_order_details` (6 таблиць), subquery `v_top_rated_menu_items` (середній рейтинг > 4 і щонайменше 2 відгуки, пораховано один раз у підзапиті у `FROM`), UNION `v_customer_activity`;
+- view-from-view `v_location_revenue` (на основі `v_order_details`; починається з `mvp.locations` через `LEFT JOIN`, тож показує всі заклади, і ті, де продажів немає, з виручкою 0);
 - `WITH CHECK OPTION`: `v_bar_menu`;
 - demo-`SELECT` і структура `views.sql`.
 
