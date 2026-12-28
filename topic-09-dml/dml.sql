@@ -5,8 +5,13 @@
 --   psql -U postgres -d restaurant -f dml.sql
 -- Re-run: run schema.sql again first. It drops and recreates both schemas,
 -- so dml.sql always starts from empty tables and the fixed ids below are valid.
+-- Protection against a re-run without schema.sql: ON_ERROR_STOP makes psql
+-- stop at the first error (the first INSERT hits a UNIQUE key and fails),
+-- so sections 4-5 (price +10%, stock write-off) are NOT applied twice.
 -- All personal data is fictional (example.com emails, fake phones).
 -- =====================================================================
+
+\set ON_ERROR_STOP on
 
 -- all literal times below are local time of the chain
 SET timezone = 'Europe/Kyiv';
@@ -97,7 +102,9 @@ INSERT INTO final.ingredients (name, unit) VALUES
   ('Herring',         'kg'),
   ('Honey',           'kg'),
   ('Eggs',            'pcs'),
-  ('Dried fruit',     'kg');
+  ('Dried fruit',     'kg'),
+  ('Pork fat (salo)', 'kg'),
+  ('Rye bread',       'kg');
 
 -- one ingredient can be bought from several suppliers at different prices (M:N)
 INSERT INTO final.supplier_ingredients (supplier_id, ingredient_id, unit_price) VALUES
@@ -112,7 +119,9 @@ INSERT INTO final.supplier_ingredients (supplier_id, ingredient_id, unit_price) 
   (4, 9, 140.00),
   (7, 10, 250.00),
   (1, 11,   4.50), (2, 11,  4.20),  -- Eggs: two suppliers
-  (9, 12,  95.00);
+  (9, 12,  95.00),
+  (3, 13, 150.00),
+  (5, 14,  40.00);
 
 -- stock lines linked to the dictionary: name and unit come from final.ingredients
 INSERT INTO mvp.basic_inventory (location_id, ingredient_id, quantity) VALUES
@@ -140,7 +149,9 @@ INSERT INTO final.menu_item_ingredients (menu_item_id, ingredient_id, amount) VA
   (7, 3, 0.250), (7, 11, 1.000),                 -- Deruny
   (8, 5, 0.150), (8, 4, 0.030),                  -- Syrnyky
   (9, 10, 0.040), (9, 4, 0.060),                 -- Honey cake
-  (10, 12, 0.050);                               -- Uzvar
+  (10, 12, 0.050),                               -- Uzvar
+  (5, 13, 0.080), (5, 14, 0.050),                -- Salo with bread
+  (11, 14, 0.030), (11, 10, 0.005);              -- Kvass (rye bread + honey)
 
 -- physical tables of each location
 INSERT INTO final.restaurant_tables (location_id, table_number, seats) VALUES
@@ -198,19 +209,22 @@ INSERT INTO final.reservations (location_id, table_number, customer_id, reserved
   (7, 6,  5,  '2026-12-09 19:30', '2026-12-09 22:30', 12, 'booked'),
   (8, 3,  1,  '2026-12-10 18:00', '2026-12-10 20:00', 4,  'booked');
 
--- the customer of a feedback is taken from its order (JOIN), not stored twice
-INSERT INTO final.customer_feedback (order_id, rating, comment) VALUES
-  (1,  5, 'Best borscht in town'),
-  (2,  4, 'Quick takeaway'),
-  (3,  5, 'Chicken Kyiv was perfect'),
-  (4,  4, 'Cozy place'),
-  (5,  3, 'Delivery was 20 minutes late'),
-  (6,  4, NULL),
-  (7,  1, 'Order was cancelled without explanation'),
-  (8,  5, 'Great herring salad'),
-  (9,  2, 'Food arrived cold'),
-  (11, 4, 'Honey cake is great'),
-  (12, 5, 'Holubtsi like at grandma''s');
+-- the customer of a feedback is taken from its order (JOIN), not stored twice.
+-- created_at is set explicitly: a feedback is written some time AFTER its
+-- order, not at the moment this script runs (the DEFAULT now() is for the app).
+-- Order 9 is still 'cooking' here, so its feedback is added in section 4,
+-- after the order is delivered. Order 10 is 'new' and has no feedback yet.
+INSERT INTO final.customer_feedback (order_id, rating, comment, created_at) VALUES
+  (1,  5, 'Best borscht in town',                    '2026-11-20 14:00'),
+  (2,  4, 'Quick takeaway',                          '2026-11-20 15:30'),
+  (3,  5, 'Chicken Kyiv was perfect',                '2026-11-21 22:10'),
+  (4,  4, 'Cozy place',                              '2026-11-22 10:00'),
+  (5,  3, 'Delivery was 20 minutes late',            '2026-11-22 20:30'),
+  (6,  4, NULL,                                      '2026-11-22 16:00'),
+  (7,  1, 'Order was cancelled without explanation', '2026-11-23 10:00'),
+  (8,  5, 'Great herring salad',                     '2026-11-23 23:15'),
+  (11, 4, 'Honey cake is great',                     '2026-11-24 18:00'),
+  (12, 5, 'Holubtsi like at grandma''s',             '2026-11-25 21:40');
 
 -- shifts are full start/end timestamps, so a night shift is allowed
 INSERT INTO final.shift_schedules (staff_id, location_id, shift_start, shift_end) VALUES
@@ -234,8 +248,20 @@ COMMIT;
 -- 4. UPDATE SCENARIOS
 -- =====================================================================
 
--- Order lifecycle: delivery order 9 left the kitchen
+-- Order lifecycle: delivery order 9 left the kitchen and reached the guest
 UPDATE mvp.orders SET status = 'served' WHERE order_id = 9 AND status = 'cooking';
+-- only now the guest can rate it
+INSERT INTO final.customer_feedback (order_id, rating, comment, created_at)
+VALUES (9, 2, 'Food arrived cold', '2026-11-24 13:50');
+
+-- Guest at table asked for one more portion: order 10 is still 'new'
+UPDATE mvp.order_items SET quantity = quantity + 1
+WHERE order_id = 10 AND menu_item_id = 10
+  AND order_id IN (SELECT order_id FROM mvp.orders WHERE status = 'new');
+
+-- Chef changed the recipe: less beetroot in borscht
+UPDATE final.menu_item_ingredients SET amount = 0.130
+WHERE menu_item_id = 1 AND ingredient_id = 1;
 
 -- Price change in the menu: old orders keep their price in order_items
 UPDATE mvp.menu_items SET price = price * 1.10 WHERE name = 'Borscht';
@@ -259,8 +285,8 @@ UPDATE mvp.locations SET status = 'open' WHERE name = 'Kharkiv Center';
 UPDATE final.reservations SET status = 'seated'
 WHERE location_id = 1 AND table_number = 5 AND reserved_from = '2026-12-05 19:00';
 
--- Customer cancelled a reservation: the row stays for history,
--- and the same table/time can be booked again (exclusion ignores cancelled rows)
+-- Customer cancelled a reservation: the row stays for history (until the
+-- archive cleanup in section 5), and the same table/time can be booked again (exclusion ignores cancelled rows)
 UPDATE final.reservations SET status = 'cancelled'
 WHERE location_id = 3 AND table_number = 1 AND reserved_from = '2026-12-06 20:00';
 INSERT INTO final.reservations (location_id, table_number, customer_id, reserved_from, reserved_to, party_size, status)
@@ -286,26 +312,40 @@ DELETE FROM mvp.order_items
 WHERE order_id = 10 AND menu_item_id = 8
   AND order_id IN (SELECT order_id FROM mvp.orders WHERE status = 'new');
 
--- Remove cancelled reservations (archive cleanup)
-DELETE FROM final.reservations WHERE status = 'cancelled';
+-- Archive cleanup: cancelled reservations are kept for history for some time,
+-- then old ones are removed. Cut-off date: everything before 2026-12-07.
+-- Removes the cancelled booking of 2026-12-06; the one of 2026-12-08 stays.
+DELETE FROM final.reservations
+WHERE status = 'cancelled' AND reserved_to < '2026-12-07';
 
 -- Remove an empty stock line
 INSERT INTO mvp.basic_inventory (location_id, name, quantity, unit) VALUES (4, 'Salt', 0, 'kg');
 DELETE FROM mvp.basic_inventory WHERE quantity = 0;
 
--- Delete a cancelled order: its order_items and feedback are removed by ON DELETE CASCADE
+-- Archive cleanup of old cancelled orders (before 2026-12-01): its order_items
+-- and feedback are removed by ON DELETE CASCADE
 SELECT 'before' AS step,
        (SELECT COUNT(*) FROM mvp.order_items         WHERE order_id = 7) AS order_items_of_7,
        (SELECT COUNT(*) FROM final.customer_feedback WHERE order_id = 7) AS feedback_of_7;
-DELETE FROM mvp.orders WHERE status = 'cancelled';
+DELETE FROM mvp.orders WHERE status = 'cancelled' AND order_time < '2026-12-01';
 SELECT 'after' AS step,
        (SELECT COUNT(*) FROM mvp.order_items         WHERE order_id = 7) AS order_items_of_7,
        (SELECT COUNT(*) FROM final.customer_feedback WHERE order_id = 7) AS feedback_of_7;
 
 -- Not deleted on purpose:
 --   locations, staff, menu_items, customers, suppliers, ingredients, restaurant_tables —
---   referenced by historical orders/recipes/reservations/shifts; in real life they are
---   deactivated (status / is_active), not deleted.
+--   referenced by historical orders/recipes/reservations/shifts (the FKs block such a DELETE).
+--   Only two of them have a flag for "switched off": locations.status
+--   ('closed', 'renovation') and staff.is_active. The others are simply kept:
+--   a dish, customer, supplier or ingredient is not removed while history uses it.
+--   shift_schedules: a worked shift is payroll history, it is not deleted.
+--   menu_item_ingredients: a recipe is changed by UPDATE of amount (see section 4);
+--   its lines go away only together with the dish (ON DELETE CASCADE).
+--
+-- Not updated on purpose:
+--   suppliers, ingredients — reference dictionaries; what changes in real life is
+--   the price, and it lives in supplier_ingredients (updated in section 4).
+--   customer_feedback — the guest's words are not edited by staff.
 
 -- =====================================================================
 -- 6. CONSTRAINT VALIDATION (each statement must be rejected)
